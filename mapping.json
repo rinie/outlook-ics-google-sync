@@ -8,7 +8,7 @@
   },
   "busyStatus": {
     "property": "MICROSOFT-CDO-BUSYSTATUS",
-    "transparent": ["FREE"]
+    "transparent": ["FREE", "TENTATIVE"]
   },
   "skip": {
     "status": ["CANCELLED"],
