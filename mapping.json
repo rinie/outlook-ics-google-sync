@@ -24,7 +24,7 @@
     ]
   },
   "oldImport": {
-    "_comment": "iCalUID-patronen van eerdere handmatige ICS-imports (geen @google.com); --cleanup-import verwijdert die binnen het exportbereik",
+    "_comment": "iCalUID patterns of earlier manual ICS imports (not @google.com); --cleanup-import deletes these within the export range",
     "iCalUID": [
       "^[0-9a-f]{32}$",
       "^[0-9a-f]{32}01000000[0-9A-F]+$",
