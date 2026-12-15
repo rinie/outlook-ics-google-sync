@@ -1,0 +1,17 @@
+{
+  "timeZone": "Europe/Amsterdam",
+  "sourceTag": "outlook-ics",
+  "fields": {
+    "summary": "summary",
+    "location": "location",
+    "description": "description"
+  },
+  "busyStatus": {
+    "property": "MICROSOFT-CDO-BUSYSTATUS",
+    "transparent": ["FREE"]
+  },
+  "skip": {
+    "status": ["CANCELLED"],
+    "summaryPrefix": ["Geannuleerd:", "Canceled:", "Cancelled:"]
+  }
+}
