@@ -1,0 +1,8 @@
+{
+  "icsFile": "agenda.ics",
+  "calendarId": "VUL_HIER_DE_AGENDA_ID_IN@group.calendar.google.com",
+  "credentialsFile": "credentials.json",
+  "tokenFile": "token.json",
+  "stateFile": "state.json",
+  "maxDeleteRatio": 0.5
+}

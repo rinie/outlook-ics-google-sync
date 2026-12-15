@@ -1,0 +1,31 @@
+{
+  "name": "outlook-ics-google-sync",
+  "version": "1.0.0",
+  "description": "One-way sync of an Outlook calendar ICS export to Google Calendar",
+  "main": "sync.js",
+  "scripts": {
+    "sync": "node sync.js",
+    "dry-run": "node sync.js --dry-run",
+    "lint": "eslint .",
+    "test": "node --test"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@google-cloud/local-auth": "^3.0.1",
+    "googleapis": "^191.0.0",
+    "node-ical": "^0.27.7"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rinie/outlook-ics-google-sync.git"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@stylistic/eslint-plugin": "^6.1.0",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0"
+  }
+}
