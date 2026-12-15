@@ -22,7 +22,7 @@ node sync.js path/to/export.ics --dry-run
 node sync.js path/to/export.ics
 ```
 
-Flags: `--dry-run`, `--force`, `--cleanup-import` (removes events left by an earlier manual ICS import). On Windows, `sync.cmd` does the same.
+Flags: `--dry-run`, `--force`, `--cleanup-import` (removes, within the export range, events from earlier manual ICS imports, recognised by the iCalUID patterns in `mapping.json` `oldImport`; events created in Google itself are kept). On Windows, `sync.cmd` does the same.
 
 Field mapping, time zone and skip rules live in `mapping.json`.
 

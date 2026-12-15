@@ -8,10 +8,27 @@
   },
   "busyStatus": {
     "property": "MICROSOFT-CDO-BUSYSTATUS",
-    "transparent": ["FREE", "TENTATIVE"]
+    "transparent": [
+      "FREE",
+      "TENTATIVE"
+    ]
   },
   "skip": {
-    "status": ["CANCELLED"],
-    "summaryPrefix": ["Geannuleerd:", "Canceled:", "Cancelled:"]
+    "status": [
+      "CANCELLED"
+    ],
+    "summaryPrefix": [
+      "Geannuleerd:",
+      "Canceled:",
+      "Cancelled:"
+    ]
+  },
+  "oldImport": {
+    "_comment": "iCalUID patterns of earlier manual ICS imports (not @google.com); --cleanup-import deletes these within the export range",
+    "iCalUID": [
+      "^[0-9a-f]{32}$",
+      "^[0-9a-f]{32}01000000[0-9A-F]+$",
+      "^040000008200E00074C5B7101A82E008[0-9A-F]+$"
+    ]
   }
 }

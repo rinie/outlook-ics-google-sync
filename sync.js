@@ -1,5 +1,5 @@
-// Outlook ICS-export -> Google Calendar (eenrichting)
-// Gebruik: node sync.js [export.ics] [--dry-run] [--force] [--cleanup-import]
+// Outlook ICS export -> Google Calendar (one-way)
+// Usage: node sync.js [export.ics] [--dry-run] [--force] [--cleanup-import]
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -7,9 +7,7 @@ const ical = require('node-ical');
 
 const mapping = JSON.parse(fs.readFileSync(path.join(__dirname, 'mapping.json'), 'utf8'));
 
-
 const sha1 = s => crypto.createHash('sha1').update(s).digest('hex');
-const md5 = s => crypto.createHash('md5').update(s).digest('hex');
 const val = v => (v && typeof v === 'object' && 'val' in v) ? v.val : v;
 
 function parseIcsDate(s) {
@@ -19,7 +17,7 @@ function parseIcsDate(s) {
 }
 
 function localDate(d) {
-  // YYYY-MM-DD in de agenda-tijdzone, voor hele-dag-afspraken
+  // YYYY-MM-DD in the calendar time zone, for all-day events
   return new Intl.DateTimeFormat('sv-SE', { timeZone: mapping.timeZone }).format(d);
 }
 
@@ -28,7 +26,7 @@ function readExport(file) {
   const cal = data.vcalendar || {};
   const from = parseIcsDate(cal.CALSTART);
   const to = parseIcsDate(cal.CALEND);
-  if (!from || !to) throw new Error('Geen X-CALSTART/X-CALEND in export; exporteer met een datumbereik.');
+  if (!from || !to) throw new Error('No X-CALSTART/X-CALEND in export; export with a date range.');
   const vevents = Object.values(data).filter(e => e && e.type === 'VEVENT');
   return { from, to, vevents };
 }
@@ -59,14 +57,14 @@ function toGoogleBody(inst) {
   return body;
 }
 
-// Alle gewenste Google-events binnen het exportbereik: Map<googleId, body>
+// All wanted Google events within the export range: Map<googleId, body>
 function buildWanted({ from, to, vevents }) {
   const wanted = new Map();
   for (const ev of vevents) {
-    if (ev.recurrenceid && !ev.rrule) continue; // losse override, komt mee via de reeks
+    if (ev.recurrenceid && !ev.rrule) continue; // standalone override, handled via its series
     for (const inst of ical.expandRecurringEvent(ev, { from, to })) {
       if (shouldSkip(inst.event)) continue;
-      // Sleutel: UID + oorspronkelijke starttijd, zodat een verschoven exemplaar zijn id houdt
+      // Key: UID + original start, so a moved occurrence keeps its id
       const original = inst.isOverride ? inst.event.recurrenceid : inst.start;
       const key = (inst.isRecurring || inst.isOverride) ? `${ev.uid}|${original.toISOString()}` : ev.uid;
       const id = sha1(key);
@@ -111,7 +109,7 @@ async function upsert(calendar, calendarId, body) {
     await calendar.events.insert({ calendarId, requestBody: body });
     return 'insert';
   } catch (e) {
-    // 409: id bestaat al (ook als het eerder verwijderd is) -> bijwerken en weer actief maken
+    // 409: id already exists (also when deleted earlier) -> update and make it active again
     if (e.code !== 409) throw e;
     await calendar.events.update({ calendarId, eventId: body.id, requestBody: { ...body, status: 'confirmed' } });
     return 'update';
@@ -121,7 +119,7 @@ async function upsert(calendar, calendarId, body) {
 async function sync(calendar, exp, opts = {}) {
   const { calendarId, dryRun, force, maxDeleteRatio } = opts;
   const wanted = buildWanted(exp);
-  if (wanted.size === 0 && !force) throw new Error('Export bevat geen afspraken binnen het bereik; gestopt (gebruik --force om toch te verwijderen).');
+  if (wanted.size === 0 && !force) throw new Error('Export has no appointments within the range; stopped (use --force to delete anyway).');
 
   const existing = await listExisting(calendar, calendarId, exp.from, exp.to);
   const stats = { insert: 0, update: 0, unchanged: 0, delete: 0 };
@@ -143,7 +141,7 @@ async function sync(calendar, exp, opts = {}) {
 
   const toDelete = [...existing.values()].filter(ev => !wanted.has(ev.id) && fullyInside(ev, exp.from, exp.to));
   if (existing.size > 0 && toDelete.length / existing.size > maxDeleteRatio && !force) {
-    throw new Error(`${toDelete.length} van ${existing.size} afspraken zouden verwijderd worden; gestopt (gebruik --force als dit klopt).`);
+    throw new Error(`${toDelete.length} of ${existing.size} appointments would be deleted; stopped (use --force if this is right).`);
   }
   for (const ev of toDelete) {
     if (dryRun) { console.log(`  DELETE ${ev.start.dateTime || ev.start.date} ${ev.summary || ''}`); stats.delete++; continue; }
@@ -153,25 +151,50 @@ async function sync(calendar, exp, opts = {}) {
   return stats;
 }
 
-// Ruimt events op die eerder via de MD5-UID-import (fix-ics.js) zijn binnengekomen
-async function cleanupImported(calendar, calendarId, vevents, dryRun) {
-  const uids = new Set(vevents.map(e => e.uid));
-  const candidates = new Set();
-  for (const uid of uids) {
-    candidates.add(md5(uid));
-    candidates.add(md5(uid + '\r')); // tweede script hashte de UID inclusief \r
-  }
+// Is this event from an earlier manual ICS import (not a sync event, iCalUID matches mapping.oldImport)?
+function isOldImport(ev) {
+  if (ev.extendedProperties?.private?.source === mapping.sourceTag) return false;
+  return mapping.oldImport.iCalUID.some(p => new RegExp(p).test(ev.iCalUID || ''));
+}
+
+// Removes events from earlier ICS imports (Google import, fix-ics.js) within the export range.
+// Per occurrence, so recurrences outside the range are kept.
+async function cleanupImported(calendar, calendarId, from, to, dryRun) {
   let removed = 0;
-  for (const h of candidates) {
-    const res = await calendar.events.list({ calendarId, iCalUID: h, showDeleted: false });
+  let pageToken;
+  do {
+    const res = await calendar.events.list({
+      calendarId, timeMin: from.toISOString(), timeMax: to.toISOString(),
+      singleEvents: true, showDeleted: false, maxResults: 2500, pageToken
+    });
     for (const ev of res.data.items || []) {
-      if (ev.extendedProperties?.private?.source === mapping.sourceTag) continue;
-      console.log(`  ${dryRun ? 'ZOU VERWIJDEREN' : 'VERWIJDERD'} (oude import) ${ev.summary || ''}`);
+      if (!isOldImport(ev) || !fullyInside(ev, from, to)) continue;
+      console.log(`  ${dryRun ? 'WOULD DELETE' : 'DELETED'} (old import) ${ev.start.dateTime || ev.start.date} ${ev.summary || ''}`);
       if (!dryRun) await calendar.events.delete({ calendarId, eventId: ev.id });
       removed++;
     }
-  }
+    pageToken = res.data.nextPageToken;
+  } while (pageToken);
   return removed;
+}
+
+// Retries Calendar API calls on rate limiting (403/429) with exponential backoff
+function withRetry(calendar, { tries = 6, baseMs = 1000 } = {}) {
+  const events = {};
+  for (const name of ['list', 'insert', 'update', 'delete']) {
+    events[name] = async (params) => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await calendar.events[name](params);
+        } catch (e) {
+          const limited = (e.code === 403 || e.code === 429) && /rate limit/i.test(e.message || '');
+          if (!limited || attempt >= tries - 1) throw e;
+          await new Promise(r => setTimeout(r, baseMs * 2 ** attempt));
+        }
+      }
+    };
+  }
+  return { events };
 }
 
 async function getCalendar(config) {
@@ -193,11 +216,11 @@ async function getCalendar(config) {
       refresh_token: auth.credentials.refresh_token
     }, null, 2));
   }
-  return google.calendar({ version: 'v3', auth });
+  return withRetry(google.calendar({ version: 'v3', auth }));
 }
 
 async function main() {
-  // config.json wordt pas hier gelezen, zodat tests sync.js zonder lokale config kunnen laden
+  // config.json is only read here, so tests can load sync.js without a local config
   const config = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8'));
   const args = process.argv.slice(2);
   const flags = new Set(args.filter(a => a.startsWith('--')));
@@ -206,37 +229,37 @@ async function main() {
   const force = flags.has('--force');
   const cleanupImport = flags.has('--cleanup-import');
 
-  if (!fs.existsSync(icsFile)) throw new Error(`Bestand niet gevonden: ${icsFile}`);
+  if (!fs.existsSync(icsFile)) throw new Error(`File not found: ${icsFile}`);
 
   const statePath = path.join(__dirname, config.stateFile);
   const state = fs.existsSync(statePath) ? JSON.parse(fs.readFileSync(statePath, 'utf8')) : {};
   const mtime = fs.statSync(icsFile).mtimeMs;
   if (state.lastMtime && mtime <= state.lastMtime && !force) {
-    console.log('Export is niet nieuwer dan de vorige sync; niets te doen (gebruik --force om toch te syncen).');
+    console.log('Export is not newer than the last sync; nothing to do (use --force to sync anyway).');
     return;
   }
 
   const exp = readExport(icsFile);
   console.log(`Export: ${icsFile}`);
-  console.log(`Bereik: ${exp.from.toISOString()} t/m ${exp.to.toISOString()}${dryRun ? '  [DRY RUN]' : ''}`);
+  console.log(`Range: ${exp.from.toISOString()} to ${exp.to.toISOString()}${dryRun ? '  [DRY RUN]' : ''}`);
 
   const calendar = await getCalendar(config);
 
   if (cleanupImport) {
-    const n = await cleanupImported(calendar, config.calendarId, exp.vevents, dryRun);
-    console.log(`Oude import: ${n} event(s) ${dryRun ? 'gevonden' : 'verwijderd'}`);
+    const n = await cleanupImported(calendar, config.calendarId, exp.from, exp.to, dryRun);
+    console.log(`Old import: ${n} event(s) ${dryRun ? 'found' : 'deleted'}`);
   }
 
   const stats = await sync(calendar, exp, {
     calendarId: config.calendarId, dryRun, force, maxDeleteRatio: config.maxDeleteRatio
   });
-  console.log(`Nieuw: ${stats.insert}  Gewijzigd: ${stats.update}  Ongewijzigd: ${stats.unchanged}  Verwijderd: ${stats.delete}`);
+  console.log(`New: ${stats.insert}  Changed: ${stats.update}  Unchanged: ${stats.unchanged}  Deleted: ${stats.delete}`);
 
   if (!dryRun) fs.writeFileSync(statePath, JSON.stringify({ lastMtime: mtime, lastRun: new Date().toISOString() }, null, 2));
 }
 
-module.exports = { readExport, buildWanted, sync };
+module.exports = { readExport, buildWanted, sync, isOldImport, cleanupImported, withRetry };
 
 if (require.main === module) {
-  main().catch(err => { console.error('FOUT:', err.message); process.exit(1); });
+  main().catch(err => { console.error('ERROR:', err.message); process.exit(1); });
 }
