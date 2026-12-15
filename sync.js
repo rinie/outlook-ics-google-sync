@@ -9,7 +9,6 @@ const mapping = JSON.parse(fs.readFileSync(path.join(__dirname, 'mapping.json'),
 
 
 const sha1 = s => crypto.createHash('sha1').update(s).digest('hex');
-const md5 = s => crypto.createHash('md5').update(s).digest('hex');
 const val = v => (v && typeof v === 'object' && 'val' in v) ? v.val : v;
 
 function parseIcsDate(s) {
@@ -153,24 +152,30 @@ async function sync(calendar, exp, opts = {}) {
   return stats;
 }
 
-// Ruimt events op die eerder via de MD5-UID-import (fix-ics.js) zijn binnengekomen
-async function cleanupImported(calendar, calendarId, vevents, dryRun) {
-  const uids = new Set(vevents.map(e => e.uid));
-  const candidates = new Set();
-  for (const uid of uids) {
-    candidates.add(md5(uid));
-    candidates.add(md5(uid + '\r')); // tweede script hashte de UID inclusief \r
-  }
+// Is dit een event uit een eerdere handmatige ICS-import (geen eigen sync-event, iCalUID volgens mapping.oldImport)?
+function isOldImport(ev) {
+  if (ev.extendedProperties?.private?.source === mapping.sourceTag) return false;
+  return mapping.oldImport.iCalUID.some(p => new RegExp(p).test(ev.iCalUID || ''));
+}
+
+// Ruimt binnen het exportbereik events op uit eerdere ICS-imports (Google-import, fix-ics.js).
+// Per exemplaar, zodat herhalingen buiten het bereik blijven staan.
+async function cleanupImported(calendar, calendarId, from, to, dryRun) {
   let removed = 0;
-  for (const h of candidates) {
-    const res = await calendar.events.list({ calendarId, iCalUID: h, showDeleted: false });
+  let pageToken;
+  do {
+    const res = await calendar.events.list({
+      calendarId, timeMin: from.toISOString(), timeMax: to.toISOString(),
+      singleEvents: true, showDeleted: false, maxResults: 2500, pageToken
+    });
     for (const ev of res.data.items || []) {
-      if (ev.extendedProperties?.private?.source === mapping.sourceTag) continue;
-      console.log(`  ${dryRun ? 'ZOU VERWIJDEREN' : 'VERWIJDERD'} (oude import) ${ev.summary || ''}`);
+      if (!isOldImport(ev) || !fullyInside(ev, from, to)) continue;
+      console.log(`  ${dryRun ? 'ZOU VERWIJDEREN' : 'VERWIJDERD'} (oude import) ${ev.start.dateTime || ev.start.date} ${ev.summary || ''}`);
       if (!dryRun) await calendar.events.delete({ calendarId, eventId: ev.id });
       removed++;
     }
-  }
+    pageToken = res.data.nextPageToken;
+  } while (pageToken);
   return removed;
 }
 
@@ -223,7 +228,7 @@ async function main() {
   const calendar = await getCalendar(config);
 
   if (cleanupImport) {
-    const n = await cleanupImported(calendar, config.calendarId, exp.vevents, dryRun);
+    const n = await cleanupImported(calendar, config.calendarId, exp.from, exp.to, dryRun);
     console.log(`Oude import: ${n} event(s) ${dryRun ? 'gevonden' : 'verwijderd'}`);
   }
 
@@ -235,7 +240,7 @@ async function main() {
   if (!dryRun) fs.writeFileSync(statePath, JSON.stringify({ lastMtime: mtime, lastRun: new Date().toISOString() }, null, 2));
 }
 
-module.exports = { readExport, buildWanted, sync };
+module.exports = { readExport, buildWanted, sync, isOldImport, cleanupImported };
 
 if (require.main === module) {
   main().catch(err => { console.error('FOUT:', err.message); process.exit(1); });

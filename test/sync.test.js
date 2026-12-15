@@ -61,3 +61,28 @@ test('empty export stops without --force', async () => {
   const exp = { ...readExport(sample), vevents: [] };
   await assert.rejects(sync(calendar, exp, opts), /geen afspraken/);
 });
+
+test('cleanup removes only old ICS imports inside the window', async () => {
+  const { cleanupImported, isOldImport } = require('../sync');
+  const { calendar, store } = fakeCalendar();
+  const at = (id, iCalUID, day, extra = {}) => store.set(id, {
+    id, iCalUID, summary: id,
+    start: { dateTime: `2026-12-${day}T09:00:00Z` }, end: { dateTime: `2026-12-${day}T10:00:00Z` }, ...extra
+  });
+  at('md5', '0eb13e5fa127fd99d6d19c4fdb178aab', 10);
+  at('raw', '6fefd1e070faf48cf45867455b95ec58010000000083691DEE5E4E84F896411969C370B98', 11);
+  at('classic', '040000008200E00074C5B7101A82E00800000000A0B1C2D3', 12);
+  at('own', 'abcdefghijklmnopqrstuvwxyz@google.com', 13);
+  at('synced', 'd2f0aa@google.com', 14, { extendedProperties: { private: { source: 'outlook-ics' } } });
+  at('outside', '1403a3f8d7c44c87276a575d0ad49840', 31);
+
+  assert.equal(isOldImport(store.get('own')), false);
+  const from = new Date('2026-12-01T00:00:00Z');
+  const to = new Date('2026-12-31T00:00:00Z');
+  assert.equal(await cleanupImported(calendar, 'test', from, to, true), 3);
+  assert.ok([...store.values()].every(e => !e.status), 'dry run deletes nothing');
+
+  assert.equal(await cleanupImported(calendar, 'test', from, to, false), 3);
+  const left = [...store.values()].filter(e => e.status !== 'cancelled').map(e => e.id).sort();
+  assert.deepEqual(left, ['outside', 'own', 'synced']);
+});

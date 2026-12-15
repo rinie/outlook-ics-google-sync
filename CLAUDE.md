@@ -17,12 +17,12 @@ Eenrichtings-sync van een Outlook (M365) agenda-export (.ics-bestand) naar een a
 - Events dragen `extendedProperties.private.source=outlook-ics` en `hash` (SHA-1 van de body).
 - Per run: bestaande events in venster ophalen (filter op source) → ontbrekend: insert (409 → update met `status: confirmed`, herstelt eerder verwijderde) → hash anders: update → gelijk: overslaan → in Google maar niet in export én volledig binnen venster: delete.
 - Remmen: stop bij lege export, bij > `maxDeleteRatio` verwijderingen, bij export niet nieuwer dan `state.json.lastMtime`. `--force` overrulet.
-- `--cleanup-import`: verwijdert events uit de eerdere Google-import van fix-ics.js (iCalUID = md5(UID), ook md5(UID + "\r") voor de variant die \r meehashte).
+- `--cleanup-import`: verwijdert binnen het exportbereik (per exemplaar) alle events uit eerdere handmatige ICS-imports: iCalUID volgens `mapping.json` `oldImport.iCalUID` (md5-hex van fix-ics.js, ruwe Outlook-UID). Events met `@google.com`-UID en eigen sync-events blijven staan.
 - Vlaggen: `--dry-run`, `--force`, `--cleanup-import`. Eerste positionele argument = pad naar .ics.
 
 ## Status
-- Getest tegen de nep-agenda in `test/sync.test.js` (insert, idempotente tweede run, update, delete, herstel via 409). Nog niet getest tegen echte Google API of een echte export.
-- OAuth via `@google-cloud/local-auth` (Desktop-client, scope `calendar.events`), refresh token in `token.json`.
+- Getest tegen de nep-agenda in `test/sync.test.js` (insert, idempotente tweede run, update, delete, herstel via 409, opruimen oude imports) en met een dry run tegen de echte Google-agenda (primary): 144 oude imports gevonden, 121 nieuw.
+- OAuth via `@google-cloud/local-auth` (Desktop-client, scope `calendar.events`), refresh token in `token.json`. OAuth-client aangemaakt via Playwright over CDP in de Chrome van photo-rotate (start-chrome.cmd, poort 9222); app staat op External / In production (unverified-waarschuwing bij aanmelden, token verloopt niet na 7 dagen).
 
 ## Volgende stappen
 1. `credentials.json` neerzetten, calendarId in `config.json`, `npm install`.
