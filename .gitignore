@@ -1,0 +1,13 @@
+# Geheimen
+credentials.json
+token.json
+
+# Lokale status en agenda-inhoud
+state.json
+*.ics
+!test/*.ics
+
+# Lokale config (deel config.example.json)
+config.json
+
+node_modules/
