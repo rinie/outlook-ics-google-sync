@@ -86,3 +86,17 @@ test('cleanup removes only old ICS imports inside the window', async () => {
   const left = [...store.values()].filter(e => e.status !== 'cancelled').map(e => e.id).sort();
   assert.deepEqual(left, ['outside', 'own', 'synced']);
 });
+
+test('withRetry retries rate-limit errors and passes others through', async () => {
+  const { withRetry } = require('../sync');
+  let calls = 0;
+  const flaky = { events: {
+    async list() { calls++; if (calls < 3) throw Object.assign(new Error('Rate Limit Exceeded'), { code: 403 }); return { data: { items: [] } }; },
+    async insert() { throw Object.assign(new Error('Forbidden'), { code: 403 }); },
+    async update() {}, async delete() {}
+  } };
+  const cal = withRetry(flaky, { baseMs: 1 });
+  assert.deepEqual(await cal.events.list({}), { data: { items: [] } });
+  assert.equal(calls, 3);
+  await assert.rejects(cal.events.insert({}), /Forbidden/);
+});

@@ -178,6 +178,25 @@ async function cleanupImported(calendar, calendarId, from, to, dryRun) {
   return removed;
 }
 
+// Retries Calendar API calls on rate limiting (403/429) with exponential backoff
+function withRetry(calendar, { tries = 6, baseMs = 1000 } = {}) {
+  const events = {};
+  for (const name of ['list', 'insert', 'update', 'delete']) {
+    events[name] = async (params) => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await calendar.events[name](params);
+        } catch (e) {
+          const limited = (e.code === 403 || e.code === 429) && /rate limit/i.test(e.message || '');
+          if (!limited || attempt >= tries - 1) throw e;
+          await new Promise(r => setTimeout(r, baseMs * 2 ** attempt));
+        }
+      }
+    };
+  }
+  return { events };
+}
+
 async function getCalendar(config) {
   const { google } = require('googleapis');
   const tokenPath = path.join(__dirname, config.tokenFile);
@@ -197,7 +216,7 @@ async function getCalendar(config) {
       refresh_token: auth.credentials.refresh_token
     }, null, 2));
   }
-  return google.calendar({ version: 'v3', auth });
+  return withRetry(google.calendar({ version: 'v3', auth }));
 }
 
 async function main() {
@@ -239,7 +258,7 @@ async function main() {
   if (!dryRun) fs.writeFileSync(statePath, JSON.stringify({ lastMtime: mtime, lastRun: new Date().toISOString() }, null, 2));
 }
 
-module.exports = { readExport, buildWanted, sync, isOldImport, cleanupImported };
+module.exports = { readExport, buildWanted, sync, isOldImport, cleanupImported, withRetry };
 
 if (require.main === module) {
   main().catch(err => { console.error('ERROR:', err.message); process.exit(1); });
