@@ -3,7 +3,7 @@
 One-way sync from an Outlook (Microsoft 365) calendar export (`.ics`) to a separate Google Calendar, via the Google Calendar API. Use it when Microsoft Graph and published ICS URLs are blocked by tenant policy: export the calendar from Outlook desktop (*Save Calendar*, full details, with a date range) and run the sync.
 
 - Expands recurring events (including Windows time zones, EXDATE and moved occurrences) with `node-ical`.
-- Stable Google event ids derived from the Outlook UID, so re-runs are idempotent.
+- Stable Google event ids derived from the Outlook UID, so re-runs are idempotent. Raw Outlook UIDs and UIDs already hashed by the older `fix-ics.js` step map to the same id.
 - Inserts, updates and deletes only events it created itself (tagged `source=outlook-ics`), only within the export's date range.
 - Safety brakes: stops on an empty export, on too many deletions (`maxDeleteRatio`), or when the export is not newer than the last sync. `--force` overrides.
 

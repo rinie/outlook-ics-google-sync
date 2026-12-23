@@ -10,6 +10,18 @@ const mapping = JSON.parse(fs.readFileSync(path.join(__dirname, 'mapping.json'),
 const sha1 = s => crypto.createHash('sha1').update(s).digest('hex');
 const val = v => (v && typeof v === 'object' && 'val' in v) ? v.val : v;
 
+// Raw Outlook UIDs get the form fix-ics.js gave them: md5 of the first folded line
+// (71 characters after "UID:") plus the rest. Raw and preprocessed exports of the
+// same event then share one Google event id.
+const RAW_OUTLOOK_UID = /^040000008200E0[0-9A-F]+$/i;
+const UID_FIRST_LINE = 71;
+
+function normalizeUid(uid) {
+  if (!RAW_OUTLOOK_UID.test(uid)) return uid;
+  const head = crypto.createHash('md5').update(uid.slice(0, UID_FIRST_LINE)).digest('hex');
+  return head + uid.slice(UID_FIRST_LINE);
+}
+
 function parseIcsDate(s) {
   const m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2}))?Z?$/.exec(s || '');
   if (!m) return null;
@@ -38,13 +50,15 @@ function shouldSkip(ev) {
     mapping.skip.summaryPrefix.some(p => summary.startsWith(p));
 }
 
-function toGoogleBody(inst) {
+function toGoogleBody(inst, series) {
   const ev = inst.event;
   const body = {};
   for (const [gField, icsField] of Object.entries(mapping.fields)) {
     const v = val(ev[icsField]);
     if (v) body[gField] = String(v);
   }
+  // Outlook can leave the title out of an override; use the title of the series
+  if (!body.summary && val(series.summary)) body.summary = String(val(series.summary));
   if (inst.isFullDay) {
     body.start = { date: localDate(inst.start) };
     body.end = { date: localDate(inst.end) };
@@ -61,14 +75,15 @@ function toGoogleBody(inst) {
 function buildWanted({ from, to, vevents }) {
   const wanted = new Map();
   for (const ev of vevents) {
+    const uid = normalizeUid(ev.uid);
     if (ev.recurrenceid && !ev.rrule) continue; // standalone override, handled via its series
     for (const inst of ical.expandRecurringEvent(ev, { from, to })) {
       if (shouldSkip(inst.event)) continue;
       // Key: UID + original start, so a moved occurrence keeps its id
       const original = inst.isOverride ? inst.event.recurrenceid : inst.start;
-      const key = (inst.isRecurring || inst.isOverride) ? `${ev.uid}|${original.toISOString()}` : ev.uid;
+      const key = (inst.isRecurring || inst.isOverride) ? `${uid}|${original.toISOString()}` : uid;
       const id = sha1(key);
-      const body = toGoogleBody(inst);
+      const body = toGoogleBody(inst, ev);
       const hash = sha1(JSON.stringify(body));
       body.id = id;
       body.extendedProperties = { private: { source: mapping.sourceTag, hash } };
@@ -258,7 +273,7 @@ async function main() {
   if (!dryRun) fs.writeFileSync(statePath, JSON.stringify({ lastMtime: mtime, lastRun: new Date().toISOString() }, null, 2));
 }
 
-module.exports = { readExport, buildWanted, sync, isOldImport, cleanupImported, withRetry };
+module.exports = { readExport, normalizeUid, buildWanted, sync, isOldImport, cleanupImported, withRetry };
 
 if (require.main === module) {
   main().catch(err => { console.error('ERROR:', err.message); process.exit(1); });

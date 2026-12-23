@@ -100,3 +100,30 @@ test('withRetry retries rate-limit errors and passes others through', async () =
   assert.equal(calls, 3);
   await assert.rejects(cal.events.insert({}), /Forbidden/);
 });
+
+test('raw Outlook UIDs get the same ids as fix-ics UIDs', async () => {
+  const { normalizeUid } = require('../sync');
+  const { createHash } = require('node:crypto');
+  const { calendar } = fakeCalendar();
+  const raw = path.join(__dirname, 'raw-outlook.ics');
+
+  // Same export as fix-ics.js wrote it: first UID line replaced by its md5
+  const fixed = readExport(raw);
+  const text = require('node:fs').readFileSync(raw, 'utf8');
+  const firstLine = new Map([...text.matchAll(/^UID:(\S+)\r?\n[\t ](\S+)/gm)].map(m => [m[1] + m[2], m]));
+  for (const ev of fixed.vevents) {
+    const [, head, rest] = firstLine.get(ev.uid);
+    ev.uid = createHash('md5').update(head).digest('hex') + rest;
+    assert.equal(normalizeUid(ev.uid), ev.uid, 'already hashed UIDs stay as they are');
+  }
+
+  assert.deepEqual(await sync(calendar, fixed, opts), { insert: 3, update: 0, unchanged: 0, delete: 0 });
+  assert.deepEqual(await sync(calendar, readExport(raw), opts), { insert: 0, update: 0, unchanged: 3, delete: 0 });
+});
+
+test('override without a title gets the title of its series', () => {
+  const { buildWanted } = require('../sync');
+  const wanted = [...buildWanted(readExport(path.join(__dirname, 'raw-outlook.ics'))).values()];
+  const moved = wanted.find(b => b.start.dateTime === '2027-01-07T15:00:00.000Z');
+  assert.equal(moved.summary, 'Team update');
+});

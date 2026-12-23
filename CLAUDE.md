@@ -14,6 +14,7 @@ Eenrichtings-sync van een Outlook (M365) agenda-export (.ics-bestand) naar een a
 - Parsen en herhalingen uitklappen met `node-ical` (`expandRecurringEvent`, handelt Windows-tijdzones, EXDATE en RECURRENCE-ID af).
 - Venster = exportbereik uit `X-CALSTART`/`X-CALEND` (node-ical: `vcalendar.CALSTART`/`CALEND`). Zonder die headers stopt het script.
 - Google event-id = SHA-1 hex van `UID` (enkel event) of `UID|oorspronkelijke start ISO` (exemplaar van reeks; voor overrides de RECURRENCE-ID). Hex valt binnen Google's toegestane id-tekens `0-9a-v`.
+- Ruwe Outlook-UID's (`040000008200E0…`) worden eerst omgezet naar de fix-ics-vorm: md5 van de eerste 71 tekens + de rest (`normalizeUid`). Niet wijzigen: anders krijgen alle bestaande events een nieuw id. Override zonder SUMMARY krijgt de titel van de reeks.
 - Events dragen `extendedProperties.private.source=outlook-ics` en `hash` (SHA-1 van de body).
 - Per run: bestaande events in venster ophalen (filter op source) → ontbrekend: insert (409 → update met `status: confirmed`, herstelt eerder verwijderde) → hash anders: update → gelijk: overslaan → in Google maar niet in export én volledig binnen venster: delete.
 - Remmen: stop bij lege export, bij > `maxDeleteRatio` verwijderingen, bij export niet nieuwer dan `state.json.lastMtime`. `--force` overrulet.
